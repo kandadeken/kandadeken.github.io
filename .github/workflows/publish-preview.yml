@@ -1,0 +1,210 @@
+# =============================================================================
+# Publish one catalogue release to this PREVIEW site (kandadeken.github.io).
+#
+# Design: "TCP Catalogue Test Publish - Proposal", agreed with ChatGPT and
+# Daniel on 7 December 2026. The test publish happens here, in the preview
+# repository, so it can never reach thecementpeople.com: this workflow only
+# ever writes to this repository, and the key that starts it (Daniel's
+# fine-grained token, kept in Supabase's Vault as tcp_preview_dispatch_token)
+# can only start workflows in this repository.
+#
+# Started only by Supabase's scheduler on tcp-test (website migration
+# 20261207190000, tcp_private.start_site_publish), for exactly one release:
+#   release_no, fingerprint  the release Supabase is publishing
+#   release_text             that release, as the exact text whose sha256 is
+#                            its fingerprint (checked before anything else)
+#   request_ref              Supabase's reference, put in this run's name so
+#                            Supabase can find this run
+#   mode                     publish (a new release) or restore (put the
+#                            previous release back after a flagged timeout)
+#   fail_at                  test switch for run B: "checks" stops the build
+#                            at the safety checks, before anything is published
+#
+# Steps (the proposal's steps 3 to 5):
+#   1. check the release text against its fingerprint and number;
+#   2. write the site's price list from it (web/scripts/release-to-data.mjs in
+#      the website repository: the catalogue rows and the estimator both read
+#      that one file);
+#   3. build, run the safety check, then the website's whole test suite
+#      against this exact build (the tests' reference prices are the
+#      release's own, so they check the release's prices on the page and in
+#      the estimator);
+#   4. only if all of that passed: make the noindex preview copy, add
+#      release.json (release number and fingerprint), and publish it here.
+#   Supabase then reads https://kandadeken.github.io/release.json and only
+#   when it shows this fingerprint confirms the release (step 6).
+#
+# There is no other way to build this site: every build is of a release
+# Supabase names, so an ordinary rebuild can never bring back an old price
+# list or show an unconfirmed one.
+# =============================================================================
+name: Publish a release to the preview
+run-name: Preview release ${{ inputs.release_no }} (${{ inputs.mode }}) [${{ inputs.request_ref }}]
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_no:
+        description: Release number (set by Supabase)
+        required: true
+        type: string
+      fingerprint:
+        description: The release's sha256 fingerprint (set by Supabase)
+        required: true
+        type: string
+      release_text:
+        description: The release itself, as the exact text that was fingerprinted (set by Supabase)
+        required: true
+        type: string
+      request_ref:
+        description: Supabase's reference for this publish (set by Supabase)
+        required: true
+        type: string
+      mode:
+        description: publish a new release, or restore the previous one
+        type: choice
+        options: [publish, restore]
+        default: publish
+      fail_at:
+        description: Test switch (run B) - stop at the safety checks
+        type: choice
+        options: [none, checks]
+        default: none
+
+permissions:
+  contents: write   # commit the built preview to this repository
+  pages: write      # ask GitHub Pages to rebuild
+
+# One publish at a time; a newer one waits for the older to finish.
+concurrency:
+  group: preview-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out this preview repository
+        uses: actions/checkout@v4
+        with:
+          path: preview
+
+      - name: Check out the website's code (public repository, main)
+        uses: actions/checkout@v4
+        with:
+          repository: kandadeken/the-cement-people-website
+          ref: main
+          path: site
+
+      # Inputs are read from the environment, never pasted into the script,
+      # so nothing in them can run as a command.
+      - name: Check the release against its fingerprint
+        env:
+          RELEASE_NO: ${{ inputs.release_no }}
+          FINGERPRINT: ${{ inputs.fingerprint }}
+          RELEASE_TEXT: ${{ inputs.release_text }}
+          REQUEST_REF: ${{ inputs.request_ref }}
+        run: |
+          [[ "$RELEASE_NO" =~ ^[0-9]{1,6}$ ]] || { echo "::error::Bad release number"; exit 1; }
+          [[ "$FINGERPRINT" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Bad fingerprint"; exit 1; }
+          [[ "$REQUEST_REF" =~ ^tcp-test-publish-[0-9]+(-restore)?$ ]] || { echo "::error::Bad request reference"; exit 1; }
+          node -e '
+            const { createHash } = require("node:crypto");
+            const text = process.env.RELEASE_TEXT;
+            const got = createHash("sha256").update(text, "utf8").digest("hex");
+            if (got !== process.env.FINGERPRINT) { console.error("::error::The release text does not match its fingerprint"); process.exit(1); }
+            const r = JSON.parse(text);
+            if (r.release !== Number(process.env.RELEASE_NO)) { console.error("::error::The release text is a different release"); process.exit(1); }
+            require("node:fs").writeFileSync("release-in.json", JSON.stringify({
+              release_no: r.release, fingerprint: process.env.FINGERPRINT, catalogue: r.catalogue }));
+            console.log(`Release ${r.release} checked: ${r.catalogue.products.length} products, fingerprint ${got.slice(0, 12)}…`);
+          '
+
+      - name: Write the price list from the release
+        run: node site/web/scripts/release-to-data.mjs "$PWD/release-in.json"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: site/web/package-lock.json
+
+      - name: Build the site (the data checks run first)
+        working-directory: site/web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Safety check of the build
+        working-directory: site/web
+        run: node scripts/check-build.mjs
+
+      - name: Test switch (run B) - stop at the checks
+        if: inputs.fail_at == 'checks'
+        run: |
+          echo "::error::Test switch: stopping at the safety checks, as asked. Nothing is published; the preview keeps the previous release."
+          exit 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: site/tests/requirements.txt
+
+      - name: Install the test tools and browser
+        run: |
+          pip install -r site/tests/requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Serve the build locally
+        run: |
+          python -m http.server 4321 --bind 127.0.0.1 --directory site/web/dist > server.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:4321/ > /dev/null && exit 0; sleep 1; done
+          echo "Local server did not start"; cat server.log; exit 1
+
+      - name: Run the website's whole test suite against this build
+        working-directory: site
+        env:
+          TCP_SITE_URL: http://127.0.0.1:4321/
+        run: python -m pytest tests -q
+
+      - name: Make the preview copy, with release.json
+        env:
+          RELEASE_NO: ${{ inputs.release_no }}
+          FINGERPRINT: ${{ inputs.fingerprint }}
+          REQUEST_REF: ${{ inputs.request_ref }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          node site/web/scripts/make-preview.mjs "$PWD/out"
+          export SITE_COMMIT=$(git -C site rev-parse HEAD)
+          node -e '
+            require("node:fs").writeFileSync("out/release.json", JSON.stringify({
+              release_no: Number(process.env.RELEASE_NO), fingerprint: process.env.FINGERPRINT,
+              mode: process.env.MODE, request_ref: process.env.REQUEST_REF,
+              site_commit: process.env.SITE_COMMIT, built_at: new Date().toISOString() }, null, 2) + "\n");
+          '
+          cat out/release.json
+
+      - name: Publish here
+        env:
+          RELEASE_NO: ${{ inputs.release_no }}
+          MODE: ${{ inputs.mode }}
+          REQUEST_REF: ${{ inputs.request_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          site_commit=$(git -C site rev-parse --short HEAD)
+          # Replace everything except git's folder, this workflow and the README.
+          find preview -mindepth 1 -maxdepth 1 ! -name .git ! -name .github ! -name README.md -exec rm -rf {} +
+          cp -a out/. preview/
+          cd preview
+          git config user.name "TCP preview publish"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Preview: release $RELEASE_NO ($MODE) [$REQUEST_REF], website $site_commit"
+          git push -q origin HEAD:main
+          # Ask GitHub Pages to rebuild now (harmless if it already started).
+          gh api -X POST "repos/${{ github.repository }}/pages/builds" >/dev/null || echo "::warning::Could not ask Pages to rebuild; it rebuilds on the push anyway."
+          echo "Published release $RELEASE_NO to https://kandadeken.github.io/ - Supabase confirms it from release.json."
