@@ -25,5 +25,6 @@ build or deployment changes nothing on the site, so the preview keeps the
 previous prices.
 
 **Pages setting:** Settings → Pages → Source must be "GitHub Actions".
-`deploy-main.yml` deploys main when someone pushes to it by hand, so the
-older way of making a preview still works.
+During the price-publishing test this workflow is the only way the site is
+deployed: pushing files to main by hand does not change the site, so the
+Back Office's pause on publishing can't be bypassed.
