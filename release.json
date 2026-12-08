@@ -1,9 +1,9 @@
 {
-  "release_no": 6,
-  "fingerprint": "8f0adc7f13e027fb5cbbb306bbaa7c8fbbe8efd693ec9626aad8c4ac99be939f",
+  "release_no": 7,
+  "fingerprint": "9db1e1d39bed709f4662d6ac568b263fe842120bdc9a6f9c9b691a23dd1692df",
   "mode": "publish",
-  "request_ref": "tcp-test-publish-29",
+  "request_ref": "tcp-test-publish-30",
   "shape": "fb46e569f95b067a079c1667b44847523c5788c3c965c66496899e46f997c449",
   "site_commit": "d81aa98f775e761765b71dde1e8c7b3b5acdffd6",
-  "built_at": "2026-12-08T16:11:56.582Z"
+  "built_at": "2026-12-08T16:16:36.760Z"
 }
