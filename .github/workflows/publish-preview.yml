@@ -25,10 +25,23 @@
 #   2. write the site's price list from it (web/scripts/release-to-data.mjs in
 #      the website repository: the catalogue rows and the estimator both read
 #      that one file);
-#   3. build, run the safety check, then the website's whole test suite
-#      against this exact build (the tests' reference prices are the
-#      release's own, so they check the release's prices on the page and in
-#      the estimator);
+#   3. build, run the safety check, then test this exact build (the tests'
+#      reference prices are the release's own). Which tests (8 Dec 2026):
+#        - the price checks, only when ALL of these hold (ChatGPT's review,
+#          8 Dec 2026):
+#            * a publish, not a restore;
+#            * the release differs from the one the preview shows in prices
+#              only (the same "shape", see below);
+#            * the website code is the same commit as that deployment's;
+#            * that commit passed the whole suite on GitHub (its "Build,
+#              check and package the Astro site" check).
+#          Then nothing but prices changed since a build that was fully
+#          tested, and the price checks cover what changed: every price in
+#          the price list, the estimate, the WhatsApp message and the PDF
+#          quotation (test_catalogue.py), and in what search engines read
+#          (test_seo.py). Seconds instead of ~5 minutes.
+#        - otherwise the whole suite: new website code, a changed product,
+#          category or photo, and every restore are fully tested;
 #   4. only if all of that passed: make the noindex preview copy, add
 #      release.json (release number and fingerprint), and DEPLOY it with
 #      GitHub Pages' own deployment (actions/deploy-pages). That step waits
@@ -131,6 +144,23 @@ jobs:
             console.log(`Release ${r.release} checked: ${r.catalogue.products.length} products, fingerprint ${got.slice(0, 12)}…`);
           '
 
+      # The release's "shape": its catalogue with every product's price taken
+      # out, fingerprinted. Two releases with the same shape differ in prices
+      # only (not names, units, photos, categories, which products are
+      # listed, hidden prices or availability). Kept in release.json; nothing
+      # in it reveals a price.
+      - name: Work out the release's shape (everything except prices)
+        id: shape
+        run: |
+          node -e '
+            const { createHash } = require("node:crypto");
+            const c = JSON.parse(require("node:fs").readFileSync("release-in.json", "utf8")).catalogue;
+            const bare = { ...c, products: c.products.map(({ price, ...rest }) => rest) };
+            const shape = createHash("sha256").update(JSON.stringify(bare), "utf8").digest("hex");
+            require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT, `shape=${shape}\n`);
+            console.log("Shape " + shape.slice(0, 12) + "…");
+          '
+
       - name: Write the price list from the release
         run: node site/web/scripts/release-to-data.mjs "$PWD/release-in.json"
 
@@ -164,10 +194,21 @@ jobs:
           cache: pip
           cache-dependency-path: site/tests/requirements.txt
 
+      # The browser for the tests. GitHub's Ubuntu runners already carry the
+      # system libraries a browser needs (Chrome is preinstalled), so only
+      # Playwright's own browser is downloaded, from its fast CDN. Ubuntu's
+      # package servers are fetched from only if that browser will not start:
+      # on 8 Dec 2026 they took 11 minutes to send 35 MB ("--with-deps").
       - name: Install the test tools and browser
         run: |
           pip install -r site/tests/requirements.txt
-          python -m playwright install --with-deps chromium
+          python -m playwright install chromium
+          if python -c "from playwright.sync_api import sync_playwright as sp; p = sp().start(); p.chromium.launch().close(); p.stop()"; then
+            echo "The browser starts with the runner's own libraries."
+          else
+            echo "The browser needs system libraries: installing them."
+            python -m playwright install-deps chromium
+          fi
 
       - name: Serve the build locally
         run: |
@@ -175,11 +216,40 @@ jobs:
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:4321/ > /dev/null && exit 0; sleep 1; done
           echo "Local server did not start"; cat server.log; exit 1
 
-      - name: Run the website's whole test suite against this build
+      # Price checks or the whole suite? See the notes at the top. What the
+      # preview shows now is preview/release.json (main records only
+      # successful deployments).
+      - name: Choose the tests (price checks, or the whole suite)
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+          SHAPE: ${{ steps.shape.outputs.shape }}
+        run: |
+          sha=$(git -C site rev-parse HEAD)
+          prev_shape=$(node -e 'try { console.log(require("./preview/release.json").shape || "") } catch { console.log("") }')
+          prev_commit=$(node -e 'try { console.log(require("./preview/release.json").site_commit || "") } catch { console.log("") }')
+          checked=$(gh api "repos/kandadeken/the-cement-people-website/commits/$sha/check-runs?check_name=Build,%20check%20and%20package%20the%20Astro%20site" \
+                     --jq '[.check_runs[] | select(.status == "completed") | .conclusion] | first // "none"' 2>/dev/null || echo "none")
+          why=""
+          [ "$MODE" = "publish" ] || why="$why a restore;"
+          [ -n "$prev_shape" ] && [ "$prev_shape" = "$SHAPE" ] || why="$why more than prices changed (or the preview's shape is unknown);"
+          [ "$prev_commit" = "$sha" ] || why="$why the website code changed since the last deployment;"
+          [ "$checked" = "success" ] || why="$why website commit has no passing full-suite check ($checked);"
+          if [ -z "$why" ]; then
+            echo "Prices only, same fully tested website code ($sha): running the price checks."
+            echo "tests=tests/test_catalogue.py tests/test_seo.py" >> "$GITHUB_OUTPUT"
+          else
+            echo "Running the whole suite:$why"
+            echo "tests=tests" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test this build (price checks or the whole suite, as chosen)
         working-directory: site
         env:
           TCP_SITE_URL: http://127.0.0.1:4321/
-        run: python -m pytest tests -q
+          TESTS: ${{ steps.scope.outputs.tests }}
+        run: python -m pytest $TESTS -q
 
       - name: Make the preview copy, with release.json
         env:
@@ -187,13 +257,14 @@ jobs:
           FINGERPRINT: ${{ inputs.fingerprint }}
           REQUEST_REF: ${{ inputs.request_ref }}
           MODE: ${{ inputs.mode }}
+          SHAPE: ${{ steps.shape.outputs.shape }}
         run: |
           node site/web/scripts/make-preview.mjs "$PWD/out"
           export SITE_COMMIT=$(git -C site rev-parse HEAD)
           node -e '
             require("node:fs").writeFileSync("out/release.json", JSON.stringify({
               release_no: Number(process.env.RELEASE_NO), fingerprint: process.env.FINGERPRINT,
-              mode: process.env.MODE, request_ref: process.env.REQUEST_REF,
+              mode: process.env.MODE, request_ref: process.env.REQUEST_REF, shape: process.env.SHAPE,
               site_commit: process.env.SITE_COMMIT, built_at: new Date().toISOString() }, null, 2) + "\n");
           '
           cat out/release.json
