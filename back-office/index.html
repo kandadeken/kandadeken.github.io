@@ -1,0 +1,897 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head><meta name="robots" content="noindex, nofollow">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#ffffff">
+<title>TCP Back Office</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/_astro/tokens.DWRxfb0n.css">
+<link rel="stylesheet" href="/_astro/back-office.C0--__pf.css"></head>
+<body class="desk">
+
+<main id="desk" class="dk">
+  <header class="dk-head">
+    <img src="/brand/tcp-logo-horizontal-on-light.svg" alt="The Cement People" width="592" height="100">
+    <h1>Back Office</h1>
+  </header>
+
+  <!-- Shown when this build has no database settings -->
+  <section id="setup" class="dk-card" hidden>
+    <h2>Not connected</h2>
+    <p>This copy of the Back Office is not connected to a database yet.</p>
+  </section>
+
+  <!-- Signing in: email, then the link in the email (or a 6-digit code) -->
+  <section id="signin" class="dk-card" hidden>
+    <h2>Sign in</h2>
+    <p class="dk-help">Enter your email. We send you a sign-in link: open it on this phone and it brings you back here, signed in. Staff are invited by the owner.</p>
+    <form id="emailForm" class="dk-signin" autocomplete="on">
+      <label for="email">Email</label>
+      <input id="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" required>
+      <button type="submit" class="dk-btn primary">Send sign-in email</button>
+    </form>
+    <form id="codeForm" class="dk-signin" autocomplete="off" hidden>
+      <label for="code">6-digit code from the email</label>
+      <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" pattern="[0-9 ]*" required>
+      <button type="submit" class="dk-btn primary">Sign in</button>
+    </form>
+    <p id="signMsg" class="dk-msg" role="alert"></p>
+  </section>
+
+  <!-- Signed in, but not active TCP staff -->
+  <section id="noaccess" class="dk-card" hidden>
+    <h2>No access</h2>
+    <p>You are signed in as <b id="noEmail"></b>, but this account cannot use the Back Office.</p>
+    <p id="noWhy" class="dk-help">Ask the owner to give you access.</p>
+    <button type="button" id="noSignOut" class="dk-btn">Sign out</button>
+  </section>
+
+  <div id="tool" hidden>
+    <div class="dk-who"><span id="who"></span><button type="button" id="signOut" class="dk-link">Sign out</button></div>
+    <div id="soBox" class="dk-confirm" role="alert" hidden>
+      <p id="soMsg"></p>
+      <div class="dk-row">
+        <a id="soOpen" class="dk-btn primary" href="#/invoices">Check it first</a>
+        <button type="button" id="soGo" class="dk-btn">Sign out anyway</button>
+      </div>
+    </div>
+
+    <!-- Asked before unsaved work would be replaced (spec section 5) -->
+    <section id="guard" class="dk-card dk-alert" role="alertdialog" aria-labelledby="guardTitle" hidden>
+      <h2 id="guardTitle">This invoice has changes that are not saved</h2>
+      <p class="dk-help">Save them first, or discard them and carry on.</p>
+      <div class="dk-row">
+        <button type="button" id="guardSave" class="dk-btn primary">Save it</button>
+        <button type="button" id="guardDiscard" class="dk-btn">Discard changes</button>
+        <button type="button" id="guardBack" class="dk-btn ghost">Go back</button>
+      </div>
+      <p id="guardMsg" class="dk-msg" role="alert"></p>
+    </section>
+
+    <!-- Home: figures from the database (back_office_home), latest invoices -->
+    <section id="homeV" hidden>
+      <div id="unsavedNote"></div>
+      <div class="dk-card">
+        <h2>Owed to TCP</h2>
+        <a id="hOwedLink" class="dk-owed" href="#/invoices?status=owed"><b id="hOwed">—</b><small>on issued invoices not yet paid</small></a>
+        <div class="dk-figs">
+          <a class="dk-fig" href="#/invoices?status=unpaid"><b id="hUnpaid">—</b><span>Unpaid</span></a>
+          <a class="dk-fig" href="#/invoices?status=part_paid"><b id="hPart">—</b><span>Part paid</span></a>
+          <a class="dk-fig warn" href="#/invoices?status=overdue"><b id="hOverdue">—</b><span>Overdue</span></a>
+          <a class="dk-fig" href="#/invoices?status=draft"><b id="hDrafts">—</b><span>Open drafts</span></a>
+        </div>
+        <!-- Phase 2.1 (decision 1): money received today, net of refunds -->
+        <a id="hTodayLink" class="dk-today" href="#/payments?period=today"><span>Received today</span><b id="hToday">—</b></a>
+        <!-- Phase 2.3 (decision 1): what TCP owes customers on invoices in
+             credit, shown apart from "Owed to TCP", never netted into it -->
+        <a id="hCreditLink" class="dk-today" href="#/invoices?status=in_credit" hidden><span id="hCreditWhat">In credit</span><b id="hCredit">—</b></a>
+        <a id="hNew" class="dk-btn primary dk-wide" href="#/new">New invoice</a>
+        <a class="dk-btn ghost dk-wide" href="#/notes">Search notes</a>
+        <p id="homeMsg" class="dk-msg" role="alert"></p>
+      </div>
+      <!-- Catalogue: what needs the owner's attention about the website
+           (drafts waiting, a release waiting, the notice, backups) -->
+      <div id="hWeb" class="dk-card" hidden>
+        <h2>Website and catalogue</h2>
+        <div id="hWebRows" class="dk-list"></div>
+      </div>
+      <!-- Phase 2.3: the credit notes switch (owner only). Off = no new
+           credit notes; the owner can still cancel a wrong one. -->
+      <div id="cnSwitch" class="dk-card" hidden>
+        <h2>Settings</h2>
+        <p id="swState" class="dk-help" role="status"></p>
+        <button type="button" id="swOpen" class="dk-btn"></button>
+        <div id="swFields" hidden>
+          <label for="swWhy">Reason (kept in the switch's history)</label>
+          <input id="swWhy" autocomplete="off" maxlength="300">
+          <p id="swErr" class="dk-lerr" role="alert"></p>
+          <div class="dk-row">
+            <button type="button" id="swYes" class="dk-btn primary"></button>
+            <button type="button" id="swNo" class="dk-btn ghost">Don't change</button>
+          </div>
+        </div>
+        <p id="swMsg" class="dk-msg" role="alert"></p>
+      </div>
+      <div class="dk-card">
+        <h2>Latest invoices</h2>
+        <div id="recent" class="dk-list"></div>
+        <a class="dk-btn dk-wide" href="#/invoices">See all invoices</a>
+      </div>
+    </section>
+
+    <!-- Invoices: every draft and invoice, filters and search -->
+    <section id="listV" class="dk-card" hidden>
+      <h2>Invoices</h2>
+      <form id="searchForm" role="search" class="dk-search">
+        <label for="q" class="sr">Search by number, customer name or phone</label>
+        <input id="q" type="search" autocomplete="off" placeholder="Number, name or phone">
+      </form>
+      <p class="dk-help dk-notes-link"><a href="#/notes">Search notes</a> (staff notes on invoices and receipts)</p>
+      <div id="filters" class="dk-chips" role="group" aria-label="Show">
+        <button type="button" data-status="all">All</button>
+        <button type="button" data-status="draft">Drafts</button>
+        <button type="button" data-status="unpaid">Unpaid</button>
+        <button type="button" data-status="part_paid">Part paid</button>
+        <button type="button" data-status="overdue">Overdue</button>
+        <button type="button" data-status="paid">Paid</button>
+        <button type="button" data-status="in_credit">In credit</button>
+        <button type="button" data-status="cancelled">Cancelled</button>
+      </div>
+      <p id="listInfo" class="dk-help" role="status"></p>
+      <div id="rows" class="dk-list"></div>
+      <button type="button" id="moreBtn" class="dk-btn dk-wide" hidden>Show more</button>
+      <p id="listMsg" class="dk-msg" role="alert"></p>
+    </section>
+
+    <!-- Phase 2.1: Payments, every payment, refund and correction, with the
+         period's totals (design: "The Payments tab") -->
+    <section id="ledV" class="dk-card" hidden>
+      <h2>Payments</h2>
+      <!-- R1: finance and the owner switch between receipts and Money here
+           (like Products | Website in Catalogue), so the tab bar keeps five tabs. -->
+      <div class="dk-chips dk-moneyswitch" role="group" aria-label="Payments" hidden>
+        <a class="on" href="#/payments">Receipts</a>
+        <a href="#/money">Money</a>
+      </div>
+      <div id="periods" class="dk-chips" role="group" aria-label="Period">
+        <button type="button" data-period="today">Today</button>
+        <button type="button" data-period="week">This week</button>
+        <button type="button" data-period="month">This month</button>
+        <button type="button" data-period="all">All</button>
+      </div>
+      <div id="ledTotals" class="dk-ledtot" aria-live="polite">
+        <p id="ledWhen" class="dk-help"></p>
+        <div class="dk-net"><span>Net received</span><b id="tNet">—</b></div>
+        <div class="dk-split">
+          <div><span>Received</span><b id="tRec">—</b><small id="tRecBy"></small></div>
+          <div id="tRefBox"><span>Refunded</span><b id="tRef">—</b><small id="tRefBy"></small></div>
+          <div><span>Records</span><b id="tCount">—</b></div>
+        </div>
+        <p class="dk-help dk-recnote">Recorded by TCP staff. Check against the cash drawer and the MoMo and bank statements.</p>
+      </div>
+      <form id="ledSearchForm" role="search" class="dk-search">
+        <label for="lq" class="sr">Search by receipt, invoice, customer, phone or reference</label>
+        <input id="lq" type="search" autocomplete="off" placeholder="Receipt, invoice, name, phone or ref">
+      </form>
+      <div id="kinds" class="dk-chips" role="group" aria-label="Show">
+        <button type="button" data-kind="all">All</button>
+        <button type="button" data-kind="payment">Payments</button>
+        <button type="button" data-kind="refund">Refunds</button>
+        <button type="button" data-kind="correction">Corrections</button>
+      </div>
+      <div id="methods" class="dk-chips" role="group" aria-label="Method">
+        <button type="button" data-method="all">Any method</button>
+        <button type="button" data-method="mobile_money">MoMo</button>
+        <button type="button" data-method="cash">Cash</button>
+        <button type="button" data-method="bank_transfer">Bank</button>
+      </div>
+      <p id="ledInfo" class="dk-help" role="status"></p>
+      <div id="ledRows" class="dk-list"></div>
+      <button type="button" id="ledMore" class="dk-btn dk-wide" hidden>Show more</button>
+      <p id="ledMsg" class="dk-msg" role="alert"></p>
+    </section>
+
+    <!-- Phase 2.2: searching every note (design "Searching notes") -->
+    <section id="notesV" class="dk-card" hidden>
+      <h2>Search notes</h2>
+      <form id="nsForm" role="search" class="dk-search">
+        <label for="nsq" class="sr">Words in the note (3 letters or more each)</label>
+        <input id="nsq" type="search" autocomplete="off" placeholder="Words in the note, e.g. balance Friday">
+      </form>
+      <div id="nsCats" class="dk-chips" role="group" aria-label="Category">
+        <button type="button" data-ncat="all">Any category</button>
+        <button type="button" data-ncat="general">General</button>
+        <button type="button" data-ncat="payment">Payment</button>
+        <button type="button" data-ncat="delivery">Delivery</button>
+        <button type="button" data-ncat="customer_request">Customer request</button>
+        <button type="button" data-ncat="complaint">Complaint</button>
+        <button type="button" data-ncat="stock">Stock</button>
+        <button type="button" data-ncat="follow_up">Follow-up</button>
+      </div>
+      <div class="dk-grid">
+        <div><label for="nsBy">Written by</label><select id="nsBy"><option value="">Anyone</option></select></div>
+        <div><label for="nsFrom">From</label><input id="nsFrom" type="date"></div>
+        <div><label for="nsTo">To</label><input id="nsTo" type="date"></div>
+      </div>
+      <label class="dk-check"><input type="checkbox" id="nsHide"> Leave out corrected notes</label>
+      <p id="nsInfo" class="dk-help" role="status"></p>
+      <div id="nsRows" class="dk-list"></div>
+      <button type="button" id="nsMore" class="dk-btn dk-wide" hidden>Show more</button>
+      <p id="nsMsg" class="dk-msg" role="alert"></p>
+    </section>
+
+    <!-- Catalogue pull request 1 (Catalogue and Publishing Design v1.3):
+         what TCP sells. Changes are DRAFTS: invoices and the website keep
+         the live values until a release goes live (pull request 2). -->
+    <section id="catV" hidden>
+      <div class="dk-card">
+        <h2>Catalogue</h2>
+        <div class="dk-chips" role="group" aria-label="Catalogue">
+          <a class="on" href="#/catalogue">Products</a>
+          <a href="#/website">Website</a>
+        </div>
+        <p id="catInfo" class="dk-help" role="status"></p>
+        <div id="catOwner" class="dk-row" hidden>
+          <button type="button" id="bulkOpen" class="dk-btn">Change several prices</button>
+          <a id="catToWeb" class="dk-btn primary" href="#/website" hidden>Review and publish</a>
+        </div>
+        <p id="catMsg" class="dk-msg" role="alert"></p>
+      </div>
+      <!-- Several prices at once (design section 7) -->
+      <div id="bulkBox" class="dk-card" hidden>
+        <h2>Change several prices</h2>
+        <p class="dk-help">Pick the products, then add or take away an amount or a percentage. Each starts from its draft price, or its live price if it has no draft. Nothing goes live until a release is published and confirmed on the website.</p>
+        <div id="bulkPick" class="dk-bulk"></div>
+        <fieldset class="dk-methods"><legend>Change by</legend>
+          <label><input type="radio" name="bmode" value="amount" checked> Amount (GH₵)</label>
+          <label><input type="radio" name="bmode" value="percent"> Percentage</label>
+        </fieldset>
+        <div class="dk-grid">
+          <div><label for="bAmt">Add (use − to take away)</label><input id="bAmt" inputmode="decimal" autocomplete="off" placeholder="e.g. 5 or −2.50"></div>
+          <div><label for="bWhy">Reason</label><input id="bWhy" maxlength="300" autocomplete="off" placeholder="e.g. Supplier increase"></div>
+        </div>
+        <div id="bulkShow" class="dk-list"></div>
+        <p id="bulkErr" class="dk-lerr" role="alert"></p>
+        <div class="dk-row">
+          <button type="button" id="bulkSave" class="dk-btn primary">Save as drafts</button>
+          <button type="button" id="bulkNo" class="dk-btn ghost">Cancel</button>
+        </div>
+      </div>
+      <!-- One product: its live values, its drafts, its history -->
+      <div id="prodBox" class="dk-card" hidden>
+        <h2 id="pTitle"></h2>
+        <p id="pLive" class="dk-help"></p>
+        <div id="pForm">
+          <div class="dk-grid">
+            <div><label for="pPrice">Price (GH₵)</label><input id="pPrice" inputmode="decimal" autocomplete="off"></div>
+            <div id="pWhyBox"><label for="pWhy">Why the price is changing</label><input id="pWhy" maxlength="300" autocomplete="off" placeholder="e.g. Supplier increase"></div>
+            <div><label for="pAvail">Availability</label>
+              <select id="pAvail"><option value="available">Available</option><option value="on_request">On request</option><option value="unavailable">Unavailable</option></select></div>
+            <div><label for="pName">Name</label><input id="pName" maxlength="80" autocomplete="off"></div>
+            <div><label for="pUnit">Unit</label><input id="pUnit" maxlength="40" autocomplete="off"></div>
+            <div><label for="pSize">Size tag (rods)</label><input id="pSize" maxlength="20" autocomplete="off"></div>
+            <div><label for="pOrder">Display order (lower first)</label><input id="pOrder" inputmode="numeric" autocomplete="off"></div>
+            <div class="wide"><label for="pDesc">Description (optional)</label><textarea id="pDesc" rows="2" maxlength="300"></textarea></div>
+            <div class="wide" id="pAltBox"><label for="pAlt">Photo description (for screen readers)</label><input id="pAlt" maxlength="200" autocomplete="off"></div>
+          </div>
+          <label class="dk-check"><input type="checkbox" id="pListed"> Listed on the website</label>
+          <label class="dk-check"><input type="checkbox" id="pShow"> Show the price on the website</label>
+          <p id="pErr" class="dk-lerr" role="alert"></p>
+          <div class="dk-row">
+            <button type="button" id="pSave" class="dk-btn primary">Save draft</button>
+            <button type="button" id="pDiscard" class="dk-btn" hidden>Discard drafts</button>
+            <button type="button" id="pClose" class="dk-btn ghost">Close</button>
+          </div>
+        </div>
+        <p id="pMsg" class="dk-msg" role="alert"></p>
+        <h3>History</h3>
+        <div id="pHist" class="dk-list"></div>
+      </div>
+      <!-- One category: note, order, listed -->
+      <div id="catBox" class="dk-card" hidden>
+        <h2 id="cTitle"></h2>
+        <label for="cNote">Note under the tab heading (optional)</label>
+        <input id="cNote" maxlength="200" autocomplete="off">
+        <div class="dk-grid"><div><label for="cOrder">Display order (lower first)</label><input id="cOrder" inputmode="numeric" autocomplete="off"></div></div>
+        <label class="dk-check"><input type="checkbox" id="cListed"> Listed on the website</label>
+        <p id="cErr" class="dk-lerr" role="alert"></p>
+        <div class="dk-row">
+          <button type="button" id="cSave" class="dk-btn primary">Save draft</button>
+          <button type="button" id="cClose" class="dk-btn ghost">Close</button>
+        </div>
+      </div>
+      <div id="catRows"></div>
+    </section>
+
+    <!-- Website: releases, publishing, the notice, backups -->
+    <section id="webV" hidden>
+      <div class="dk-card">
+        <h2>Website</h2>
+        <div class="dk-chips" role="group" aria-label="Catalogue">
+          <a href="#/catalogue">Products</a>
+          <a class="on" href="#/website">Website</a>
+        </div>
+        <p id="wLive" class="dk-help" role="status"></p>
+        <p id="wWait" class="dk-help" role="status"></p>
+        <div id="wPubState" role="status"></div>
+        <p class="dk-help dk-soon">Publishing to the website is not connected yet: it arrives in the next update. Until then a published release waits here, and invoices and thecementpeople.com keep today's prices.</p>
+        <p id="wMsg" class="dk-msg" role="alert"></p>
+      </div>
+      <div class="dk-card">
+        <h2>Changes waiting</h2>
+        <div id="wChanges" class="dk-list"></div>
+        <div id="wPubBox" hidden>
+          <button type="button" id="wPrevBtn" class="dk-btn">Preview the price list</button>
+          <div id="wPrev" class="dk-preview" hidden></div>
+          <label for="wNote">Note for this release</label>
+          <input id="wNote" maxlength="200" autocomplete="off" placeholder="e.g. Cement prices up GH₵5">
+          <p id="wErr" class="dk-lerr" role="alert"></p>
+          <button type="button" id="wPublish" class="dk-btn primary dk-wide">Publish release</button>
+        </div>
+        <p id="wPubMsg" class="dk-msg" role="alert"></p>
+      </div>
+      <div class="dk-card">
+        <h2>Releases</h2>
+        <div id="wRels" class="dk-list"></div>
+        <div id="wBackBox" hidden>
+          <label for="wBackWhy" id="wBackLabel">Why bring it back?</label>
+          <input id="wBackWhy" maxlength="200" autocomplete="off">
+          <p id="wBackErr" class="dk-lerr" role="alert"></p>
+          <div class="dk-row">
+            <button type="button" id="wBackYes" class="dk-btn primary">Bring it back</button>
+            <button type="button" id="wBackNo" class="dk-btn ghost">Cancel</button>
+          </div>
+        </div>
+        <p id="wRelMsg" class="dk-msg" role="alert"></p>
+      </div>
+      <div class="dk-card">
+        <h2>Emergency notice</h2>
+        <p class="dk-help dk-soon">Not on the website yet: thecementpeople.com starts showing this notice with the next update. Saving it here does not show it to customers today.</p>
+        <p id="nState" class="dk-help" role="status"></p>
+        <div id="nEdit" hidden>
+          <label for="nText">Notice (up to 140 characters)</label>
+          <input id="nText" maxlength="140" autocomplete="off" placeholder="e.g. No deliveries today: roads closed">
+          <small id="nCount" class="dk-count"></small>
+          <label for="nEnds">Ends (optional)</label>
+          <input id="nEnds" type="datetime-local">
+          <p id="nErr" class="dk-lerr" role="alert"></p>
+          <div class="dk-row">
+            <button type="button" id="nOn" class="dk-btn primary">Show the notice</button>
+            <button type="button" id="nOff" class="dk-btn" hidden>Switch it off</button>
+          </div>
+        </div>
+        <p id="nMsg2" class="dk-msg" role="alert"></p>
+      </div>
+      <div class="dk-card">
+        <h2>Backups</h2>
+        <p class="dk-help dk-soon">These are records, not backups. Copies are made and checked by the backup job twice a day (13:00 and 02:00), which records them here itself; nobody can type those two by hand. You record the weekly off-site copy and the restore drill. Home warns when anything is missing, failed or overdue (see DEPLOYMENT.md).</p>
+        <div id="bkStates" class="dk-list"></div>
+        <div id="bkEdit" hidden>
+          <h3>Record an off-site copy or a restore drill</h3>
+          <div class="dk-grid">
+            <div><label for="bkKind">What happened</label>
+              <select id="bkKind"><option value="off_site">The weekly copy was saved off-site (Google Drive)</option><option value="restore_tested">A restore drill was done</option></select></div>
+            <div><label for="bkWhen">When</label><input id="bkWhen" type="datetime-local"></div>
+          </div>
+          <fieldset class="dk-methods"><legend>Result</legend>
+            <label><input type="radio" name="bkok" value="yes" checked> Passed</label>
+            <label><input type="radio" name="bkok" value="no"> Failed</label>
+          </fieldset>
+          <label for="bkEv">Evidence: where the copy is, what was checked</label>
+          <textarea id="bkEv" rows="3" maxlength="2000"></textarea>
+          <p id="bkErr" class="dk-lerr" role="alert"></p>
+          <button type="button" id="bkSave" class="dk-btn primary">Record it</button>
+        </div>
+        <p id="bkMsg" class="dk-msg" role="alert"></p>
+      </div>
+    </section>
+
+    <!-- R1 (7 Dec 2026): Money. Each account's book balance on a day, the
+         day's entries, and recording money that is not a customer receipt.
+         Finance and owner only; the owner also manages the accounts.
+         Design: "TCP R1 Money Accounts - Design Review". -->
+    <section id="monV" hidden>
+      <div class="dk-card">
+        <h2>Payments</h2>
+        <div class="dk-chips" role="group" aria-label="Payments">
+          <a href="#/payments">Receipts</a>
+          <a class="on" href="#/money">Money</a>
+        </div>
+        <div class="dk-row dk-monday">
+          <label for="monDay" class="sr">Day</label>
+          <input id="monDay" type="date">
+          <button type="button" id="monToday" class="dk-btn">Today</button>
+        </div>
+        <p class="dk-help">Book balance: what TCP's own records say each account should hold at the end of the day. Checking it against the cash count and the MoMo statement comes in a later update.</p>
+        <div id="monPos" class="dk-monpos" aria-live="polite"></div>
+        <button type="button" id="monAdd" class="dk-btn primary dk-wide">Record money out or in</button>
+        <p id="monMsg" class="dk-msg" role="alert"></p>
+      </div>
+
+      <div id="monForm" class="dk-card" hidden>
+        <h2>Record money out or in</h2>
+        <fieldset class="dk-methods"><legend>What happened</legend>
+          <label><input type="radio" name="mk" value="expense"> Expense</label>
+          <label><input type="radio" name="mk" value="transfer"> Moved between accounts</label>
+          <label class="own"><input type="radio" name="mk" value="owner_in"> Owner put money in</label>
+          <label class="own"><input type="radio" name="mk" value="owner_out"> Owner took money out</label>
+        </fieldset>
+        <label for="mAcct" id="mAcctLabel">Paid from</label>
+        <select id="mAcct"></select>
+        <div id="mToBox" hidden>
+          <label for="mTo">Moved into</label>
+          <select id="mTo"></select>
+        </div>
+        <div id="mCatBox" hidden>
+          <label for="mCat">Expense category</label>
+          <select id="mCat"></select>
+        </div>
+        <label for="mAmt">Amount (GH₵)</label>
+        <input id="mAmt" type="text" inputmode="decimal" autocomplete="off">
+        <label for="mDate">Date the money moved</label>
+        <input id="mDate" type="date">
+        <label for="mNote" id="mNoteLabel">Note (optional)</label>
+        <textarea id="mNote" rows="2" maxlength="500"></textarea>
+        <div id="mRefBox">
+          <label for="mRef">Reference (optional, e.g. MoMo transaction ID)</label>
+          <input id="mRef" maxlength="80" autocomplete="off">
+        </div>
+        <p id="mErr" class="dk-lerr" role="alert"></p>
+        <div class="dk-row">
+          <button type="button" id="mSave" class="dk-btn primary">Record it</button>
+          <button type="button" id="mCancel" class="dk-btn ghost">Cancel</button>
+        </div>
+        <p id="mMsg" class="dk-msg" role="alert"></p>
+      </div>
+
+      <div class="dk-card">
+        <h2 id="monRowsTitle">Entries</h2>
+        <div id="monRows" class="dk-list"></div>
+        <div id="monRevBox" hidden>
+          <p id="monRevWhat" class="dk-help"></p>
+          <label for="monRevWhy">Why is it being reversed?</label>
+          <input id="monRevWhy" maxlength="500" autocomplete="off" placeholder="e.g. Typed 1,000 instead of 100">
+          <p id="monRevErr" class="dk-lerr" role="alert"></p>
+          <div class="dk-row">
+            <button type="button" id="monRevYes" class="dk-btn primary">Reverse it</button>
+            <button type="button" id="monRevNo" class="dk-btn ghost">Cancel</button>
+          </div>
+        </div>
+        <p id="monRowsMsg" class="dk-msg" role="alert"></p>
+      </div>
+
+      <div id="monAccts" class="dk-card" hidden>
+        <h2>Accounts</h2>
+        <p class="dk-help">Only the owner sees this. Every change is kept in the audit log.</p>
+        <p class="dk-help">Replacing an account (a new MoMo wallet, say): close the old one and activate the new one <b>before that day's first receipt</b>. The whole changeover day goes to the new account; receipts from earlier days stay with the old one.</p>
+        <div id="acRows" class="dk-list"></div>
+        <div id="acEdit" hidden>
+          <h3 id="acTitle"></h3>
+          <div id="acNewBox">
+            <label for="acName">Name</label>
+            <input id="acName" maxlength="60" autocomplete="off" placeholder="e.g. GCB business account">
+            <label for="acKind">Kind</label>
+            <select id="acKind"><option value="bank">Bank</option><option value="mobile_money">Mobile Money</option><option value="cash">Cash</option></select>
+            <label for="acProv">Provider (optional)</label>
+            <input id="acProv" maxlength="40" autocomplete="off" placeholder="e.g. GCB or MTN">
+            <label for="acLast">Last 4 digits of the account number (optional)</label>
+            <input id="acLast" maxlength="4" inputmode="numeric" autocomplete="off">
+          </div>
+          <div id="acOpenBox">
+            <label for="acOn">Opening date</label>
+            <input id="acOn" type="date">
+            <label for="acBal">Money in it that morning, before any transaction (GH₵)</label>
+            <input id="acBal" type="text" inputmode="decimal" autocomplete="off">
+          </div>
+          <div id="acWhyBox">
+            <label for="acWhy">Reason</label>
+            <input id="acWhy" maxlength="500" autocomplete="off">
+          </div>
+          <p id="acErr" class="dk-lerr" role="alert"></p>
+          <div class="dk-row">
+            <button type="button" id="acYes" class="dk-btn primary"></button>
+            <button type="button" id="acNo" class="dk-btn ghost">Cancel</button>
+          </div>
+        </div>
+        <button type="button" id="acAdd" class="dk-btn dk-wide">Add an account</button>
+        <p id="acMsg" class="dk-msg" role="alert"></p>
+      </div>
+    </section>
+
+    <!-- One invoice: the form (new invoice or a draft) or the read-only view -->
+    <div id="invV" hidden>
+    <!-- Start: paste the estimate -->
+    <section id="start" class="dk-card">
+      <h2><span class="dk-no">1</span>Customer's estimate</h2>
+      <p class="dk-help">Copy the estimate message the customer sent on WhatsApp and paste it here. Or start an invoice without one.</p>
+      <label for="paste" class="sr">WhatsApp estimate</label>
+      <textarea id="paste" rows="6" placeholder="Hello The Cement People, … *Estimate TCP-…* …"></textarea>
+      <div class="dk-row">
+        <button type="button" id="readBtn" class="dk-btn primary">Read estimate</button>
+        <button type="button" id="blankBtn" class="dk-btn">Start without an estimate</button>
+      </div>
+      <p id="readMsg" class="dk-msg" role="status"></p>
+    </section>
+    <div id="form" hidden>
+      <!-- Customer -->
+      <section class="dk-card">
+        <h2><span class="dk-no">2</span>Customer</h2>
+        <div class="dk-grid">
+          <div><label for="cPhone">Phone</label><input id="cPhone" type="tel" inputmode="tel" autocomplete="off" placeholder="024 123 4567"></div>
+          <div><label for="cName">Name</label><input id="cName" autocomplete="off"></div>
+        </div>
+        <div id="matches"></div>
+        <p id="custPicked" class="dk-msg" role="status"></p>
+      </section>
+
+      <!-- Items -->
+      <section class="dk-card">
+        <h2><span class="dk-no">3</span>Items</h2>
+        <p class="dk-help">Change a price if you agreed a different one with the customer. The price list does not change.</p>
+        <div id="items"></div>
+        <div class="dk-row">
+          <label for="addSel" class="sr">Add a product</label>
+          <select id="addSel"></select>
+          <button type="button" id="addBtn" class="dk-btn">Add item</button>
+        </div>
+      </section>
+
+      <!-- Delivery -->
+      <section class="dk-card">
+        <h2><span class="dk-no">4</span>Delivery</h2>
+        <div class="dk-opts" role="radiogroup" aria-label="Delivery">
+          <label><input type="radio" name="dl" value="pending" checked> Not agreed yet</label>
+          <label><input type="radio" name="dl" value="free"> Free delivery</label>
+          <label><input type="radio" name="dl" value="fee"> Delivery fee</label>
+          <label><input type="radio" name="dl" value="pickup"> Customer pickup</label>
+        </div>
+        <div id="feeBox" class="dk-fee" hidden>
+          <label for="fee">Delivery fee agreed (GH₵)</label>
+          <input id="fee" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00">
+          <p id="feeErr" class="dk-lerr" role="alert"></p>
+        </div>
+        <div class="dk-grid dk-site">
+          <div class="wide"><label for="cSite">Site or drop-off location</label><input id="cSite" autocomplete="off"></div>
+          <div><label for="cContact">Site contact (optional)</label><input id="cContact" autocomplete="off"></div>
+          <div><label for="cContactPhone">Site contact phone (optional)</label><input id="cContactPhone" type="tel" inputmode="tel" autocomplete="off"></div>
+        </div>
+      </section>
+
+      <!-- Details -->
+      <section class="dk-card">
+        <h2><span class="dk-no">5</span>Invoice details</h2>
+        <div class="dk-grid">
+          <div><label for="iDue">Pay by (optional)</label><input id="iDue" type="date"></div>
+          <div class="wide"><label for="iNote">Note to the customer (optional, printed on the invoice)</label><textarea id="iNote" rows="2" maxlength="500" placeholder="e.g. MTN MoMo number and name, or bank details"></textarea></div>
+        </div>
+      </section>
+
+      <!-- Summary and actions -->
+      <section class="dk-card dk-sum" aria-live="polite">
+        <div><span>Materials</span><b id="sMat"></b></div>
+        <div><span>Delivery</span><b id="sDel"></b></div>
+        <div class="dk-total"><span>Total</span><b id="sTot"></b></div>
+        <p id="state" class="dk-state" role="status"></p>
+        <p id="sMsg" class="dk-msg" role="alert"></p>
+        <div class="dk-row">
+          <button type="button" id="issueBtn" class="dk-btn primary">Issue invoice</button>
+          <button type="button" id="saveBtn" class="dk-btn">Save draft</button>
+        </div>
+        <p class="dk-help">"Save draft" keeps it in TCP's records so you can finish later. "Issue invoice" gives it its number and locks it; then you can share the PDF.</p>
+        <button type="button" id="newBtn" class="dk-btn ghost">New invoice</button>
+        <button type="button" id="discardBtn" class="dk-btn ghost dk-danger" hidden>Discard draft</button>
+      </section>
+
+      <!-- Discard draft (owner only): cancelled with a reason, never deleted -->
+      <section id="discardBox" class="dk-card dk-alert" hidden>
+        <h2>Discard this draft?</h2>
+        <p class="dk-help">It is cancelled for good: it can no longer be edited or issued. It stays in TCP's records, under "Cancelled", with your reason.</p>
+        <label for="discardWhy">Reason</label>
+        <input id="discardWhy" autocomplete="off" placeholder="e.g. Customer bought elsewhere">
+        <div class="dk-row">
+          <button type="button" id="discardYes" class="dk-btn primary">Discard draft</button>
+          <button type="button" id="discardNo" class="dk-btn">Keep it</button>
+        </div>
+        <p id="discardMsg" class="dk-msg" role="alert"></p>
+      </section>
+    </div>
+
+    <!-- Phase 2: recording a payment (design section 3) -->
+    <section id="payForm" class="dk-card" hidden>
+      <h2>Record payment</h2>
+      <p id="payFor" class="dk-help"></p>
+      <div id="payFields">
+        <label for="pAmt">Amount received (GH₵)</label>
+        <div class="dk-row dk-amtrow"><input id="pAmt" type="text" inputmode="decimal" autocomplete="off"><button type="button" id="pFull" class="dk-btn">Full balance</button></div>
+        <p id="pAmtErr" class="dk-lerr" role="alert"></p>
+        <fieldset class="dk-methods"><legend>How it was paid</legend>
+          <label><input type="radio" name="pm" value="mobile_money"> Mobile Money</label>
+          <label><input type="radio" name="pm" value="cash"> Cash</label>
+          <!-- No "Bank transfer" for now (R0, 1 December 2026): TCP's business bank account is not set up yet,
+               so the database refuses bank transfers. Since R1 the database allows them once the owner activates
+               a bank money account (Money tab); the option comes back here when that account is in use. -->
+        </fieldset>
+        <label for="pRef" id="pRefLabel">Reference</label>
+        <input id="pRef" autocomplete="off">
+        <label for="pDate">Date paid</label>
+        <input id="pDate" type="date">
+        <label for="pCustNote">Note to the customer (optional, printed on the receipt)</label>
+        <textarea id="pCustNote" rows="2" maxlength="300" placeholder="e.g. Thank you. Balance due by Friday."></textarea>
+        <label for="pIntNote">Internal note (optional, staff only)</label>
+        <textarea id="pIntNote" rows="2" maxlength="500" placeholder="e.g. Paid by his brother Kwame."></textarea>
+        <p id="pErr" class="dk-lerr" role="alert"></p>
+        <div class="dk-row">
+          <button type="button" id="pNext" class="dk-btn primary">Continue</button>
+          <button type="button" id="pCancel" class="dk-btn ghost">Cancel</button>
+        </div>
+      </div>
+      <div id="pConfirm" class="dk-confirm" hidden>
+        <p id="pSummary"></p>
+        <div class="dk-row">
+          <button type="button" id="pYes" class="dk-btn primary">Record it</button>
+          <button type="button" id="pChange" class="dk-btn">Change</button>
+        </div>
+      </div>
+      <p id="pMsg" class="dk-msg" role="alert"></p>
+    </section>
+
+    <!-- Phase 2: correcting or refunding a payment, owner and finance only
+         (design section 6) -->
+    <section id="fixForm" class="dk-card" hidden>
+      <h2 id="fixTitle">Correct payment</h2>
+      <p id="fixFor" class="dk-help"></p>
+      <div id="fixFields">
+        <div id="fixMoney">
+          <label for="fAmt">Amount refunded (GH₵)</label>
+          <div class="dk-row dk-amtrow"><input id="fAmt" type="text" inputmode="decimal" autocomplete="off"><button type="button" id="fAll" class="dk-btn">All that is left</button></div>
+          <fieldset class="dk-methods"><legend>How it was given back</legend>
+            <label><input type="radio" name="fm" value="mobile_money"> Mobile Money</label>
+            <label><input type="radio" name="fm" value="cash"> Cash</label>
+            <!-- No "Bank transfer" for now (R0, 1 December 2026): TCP's business bank account is not set up yet,
+                 so the database refuses bank transfers. It comes back in R1, when the new account is active. -->
+          </fieldset>
+          <label for="fRef" id="fRefLabel">Reference</label>
+          <input id="fRef" autocomplete="off">
+        </div>
+        <label for="fWhy">Reason (kept with the record)</label>
+        <input id="fWhy" autocomplete="off">
+        <div id="fCustNoteBox">
+          <label for="fCustNote">Note to the customer (optional, printed on the refund receipt)</label>
+          <textarea id="fCustNote" rows="2" maxlength="300"></textarea>
+        </div>
+        <label for="fIntNote">Internal note (optional, staff only)</label>
+        <textarea id="fIntNote" rows="2" maxlength="500"></textarea>
+        <p id="fErr" class="dk-lerr" role="alert"></p>
+        <div class="dk-row">
+          <button type="button" id="fNext" class="dk-btn primary">Continue</button>
+          <button type="button" id="fCancel" class="dk-btn ghost">Cancel</button>
+        </div>
+      </div>
+      <div id="fConfirm" class="dk-confirm" hidden>
+        <p id="fSummary"></p>
+        <div class="dk-row">
+          <button type="button" id="fYes" class="dk-btn primary">Record it</button>
+          <button type="button" id="fChange" class="dk-btn">Change</button>
+        </div>
+      </div>
+      <p id="fMsg" class="dk-msg" role="alert"></p>
+    </section>
+
+    <!-- Phase 2: one receipt (payment, correction or refund), read-only -->
+    <section id="rcptSec" class="dk-card" hidden>
+      <h2 id="rTitle">Receipt</h2>
+      <div id="rcpt"></div>
+      <div id="rNotes"></div>
+      <p id="rMsg" class="dk-msg" role="status"></p>
+      <div id="rCopyBox" class="dk-copy" hidden>
+        <label for="rCopyText">Message for the customer</label>
+        <textarea id="rCopyText" rows="2" readonly></textarea>
+        <button type="button" id="rCopyBtn" class="dk-btn">Copy</button>
+      </div>
+      <div class="dk-row">
+        <button type="button" id="rShare" class="dk-btn primary">Share receipt</button>
+        <button type="button" id="rPdf" class="dk-btn">Download PDF</button>
+      </div>
+      <p id="rInternal" class="dk-help" hidden>A correction is kept for TCP's records: it has a PDF but is not sent to the customer.</p>
+      <a id="rInv" class="dk-btn ghost dk-wide" href="#/invoices">Back to the invoice</a>
+    </section>
+
+    <!-- Phase 2.3: issuing a credit note (owner and finance). Fill in,
+         confirm, issue, as for payments. The database works out every
+         amount again and checks every cap. -->
+    <section id="cnForm" class="dk-card" hidden>
+      <h2>Issue credit note</h2>
+      <p id="cnFor" class="dk-help"></p>
+      <div id="cnFields">
+        <p class="dk-help">A credit note lowers what the invoice is worth. It moves no money: give money back with a refund.</p>
+        <div id="cnLines"></div>
+        <details id="cnOwner" class="dk-more" hidden>
+          <summary>Owner only: price adjustment, backdating</summary>
+          <label for="cnAdj">Price adjustment (GH₵, optional)</label>
+          <input id="cnAdj" type="text" inputmode="decimal" autocomplete="off">
+          <p class="dk-help">An amount off the invoice as a whole, not tied to a line (for example a price agreed after delivery).</p>
+          <label for="cnEff">Takes effect from (leave empty for today)</label>
+          <input id="cnEff" type="date">
+          <label for="cnEffWhy">Why it is backdated (kept for staff, never printed)</label>
+          <input id="cnEffWhy" autocomplete="off" maxlength="300">
+        </details>
+        <label for="cnWhy">Reason (required, printed on the credit note)</label>
+        <textarea id="cnWhy" rows="2" maxlength="300" placeholder="e.g. 10 bags returned unused on 24 Nov."></textarea>
+        <label for="cnCust">Note to the customer (optional, also printed)</label>
+        <textarea id="cnCust" rows="2" maxlength="300" placeholder="e.g. Thank you. The balance is now due by Friday."></textarea>
+        <label for="cnInt">Internal note (staff only, never printed)</label>
+        <textarea id="cnInt" rows="2" maxlength="500" placeholder="e.g. Driver brought the bags back to the depot."></textarea>
+        <p id="cnTotal" class="dk-paysum" role="status"></p>
+        <p id="cnErr" class="dk-lerr" role="alert"></p>
+        <div class="dk-row">
+          <button type="button" id="cnNext" class="dk-btn primary">Continue</button>
+          <button type="button" id="cnCancel" class="dk-btn ghost">Cancel</button>
+        </div>
+      </div>
+      <div id="cnConfirm" class="dk-confirm" hidden>
+        <p id="cnSummary"></p>
+        <p id="cnPrinted" class="dk-help"></p>
+        <div class="dk-row">
+          <button type="button" id="cnYes" class="dk-btn primary">Issue credit note</button>
+          <button type="button" id="cnChange" class="dk-btn">Change</button>
+        </div>
+      </div>
+      <p id="cnMsg" class="dk-msg" role="alert"></p>
+    </section>
+
+    <!-- Phase 2.3: one credit note (staff view: everything, the internal
+         note included; the PDF prints only what the customer may see) -->
+    <section id="cnSec" class="dk-card" hidden>
+      <h2 id="cvTitle">Credit note</h2>
+      <div id="cv"></div>
+      <div id="cvLines" class="dk-vlines"></div>
+      <div id="cvNotes"></div>
+      <p id="cvMsg" class="dk-msg" role="status"></p>
+      <div id="cvCopyBox" class="dk-copy" hidden>
+        <label for="cvCopyText">Message for the customer</label>
+        <textarea id="cvCopyText" rows="2" readonly></textarea>
+        <button type="button" id="cvCopyBtn" class="dk-btn">Copy</button>
+      </div>
+      <div class="dk-row">
+        <button type="button" id="cvShare" class="dk-btn primary">Share credit note</button>
+        <button type="button" id="cvPdf" class="dk-btn">Download PDF</button>
+      </div>
+      <!-- Owner only: cancelling a wrong credit note (works even while
+           credit notes are switched off) -->
+      <div id="ccBox" class="dk-danger" hidden>
+        <h3>Cancel credit note</h3>
+        <p class="dk-help">The credit note stays on record, marked Cancelled. The invoice's value goes back up from today. It cannot be undone.</p>
+        <button type="button" id="ccOpen" class="dk-btn">Cancel this credit note…</button>
+        <div id="ccFields" hidden>
+          <label for="ccWhy">Reason (kept with the credit note)</label>
+          <input id="ccWhy" autocomplete="off" maxlength="300">
+          <p id="ccErr" class="dk-lerr" role="alert"></p>
+          <div class="dk-row">
+            <button type="button" id="ccNext" class="dk-btn">Continue</button>
+            <button type="button" id="ccBack" class="dk-btn ghost">Don't cancel</button>
+          </div>
+        </div>
+        <div id="ccConfirm" class="dk-confirm" hidden>
+          <p id="ccSummary"></p>
+          <div class="dk-row">
+            <button type="button" id="ccYes" class="dk-btn danger">Cancel the credit note</button>
+            <button type="button" id="ccKeep" class="dk-btn">Keep it</button>
+          </div>
+        </div>
+        <p id="ccMsg" class="dk-msg" role="alert"></p>
+      </div>
+      <a id="cvInv" class="dk-btn ghost dk-wide" href="#/invoices">Back to the invoice</a>
+    </section>
+
+    <!-- An invoice from the database, read-only: issued, cancelled, or a
+         draft seen by finance -->
+    <section id="issuedSec" class="dk-card" hidden>
+      <h2 id="viewTitle">Invoice</h2>
+      <div id="issued"></div>
+      <div id="viewLines" class="dk-vlines"></div>
+      <!-- Phase 2: the invoice's receipts, and Record payment -->
+      <div id="payBox" class="dk-pays" hidden>
+        <h3>Payments</h3>
+        <!-- An unconfirmed payment, correction or refund kept on this phone -->
+        <div id="opBox" class="dk-confirm" role="status" hidden>
+          <p id="opMsg"></p>
+          <button type="button" id="opCheck" class="dk-btn" hidden>Check again</button>
+          <a id="opOpen" class="dk-btn" href="#/invoices" hidden>Open that invoice</a>
+        </div>
+        <div id="payList"></div>
+        <p id="paySum" class="dk-paysum"></p>
+        <button type="button" id="payBtn" class="dk-btn primary dk-wide" hidden>Record payment</button>
+      </div>
+      <!-- Phase 2.3: the invoice's credit notes, and Issue credit note -->
+      <div id="cnBox" class="dk-pays" hidden>
+        <h3>Credit notes</h3>
+        <div id="cnOp" class="dk-confirm" role="status" hidden><p id="cnOpMsg"></p>
+          <button type="button" id="cnOpCheck" class="dk-btn" hidden>Check again</button></div>
+        <div id="cnList"></div>
+        <a id="cnBtn" class="dk-btn dk-wide" href="#/" hidden>Issue credit note</a>
+        <p id="cnOff" class="dk-help" hidden>Credit notes are switched off.</p>
+      </div>
+      <p id="iMsg" class="dk-msg" role="status"></p>
+      <div id="copyBox" class="dk-copy" hidden>
+        <label for="copyText">Message for the customer</label>
+        <textarea id="copyText" rows="2" readonly></textarea>
+        <button type="button" id="copyBtn" class="dk-btn">Copy</button>
+      </div>
+      <div id="shareRow" class="dk-row">
+        <button type="button" id="shareBtn" class="dk-btn primary">Share invoice</button>
+        <button type="button" id="pdfBtn" class="dk-btn">Download PDF</button>
+      </div>
+      <p id="shareHelp" class="dk-help">"Share invoice" copies a short message and opens your phone's share menu with the PDF: choose WhatsApp, then the customer, and paste the message as the caption. The PDF is always made from TCP's records, so it can be shared again at any time.</p>
+      <!-- Phase 2.1: cancelling an issued invoice (owner only). Apart from
+           everything else: it cannot be undone. -->
+      <div id="cxBox" class="dk-danger" hidden>
+        <h3>Cancel invoice</h3>
+        <p id="cxHeld" class="dk-help"></p>
+        <button type="button" id="cxOpen" class="dk-btn">Cancel this invoice…</button>
+        <div id="cxFields" hidden>
+          <label for="cxWhy">Reason (kept with the invoice)</label>
+          <input id="cxWhy" autocomplete="off">
+          <p id="cxErr" class="dk-lerr" role="alert"></p>
+          <div class="dk-row">
+            <button type="button" id="cxNext" class="dk-btn">Continue</button>
+            <button type="button" id="cxBack" class="dk-btn ghost">Don't cancel</button>
+          </div>
+        </div>
+        <div id="cxConfirm" class="dk-confirm" hidden>
+          <p id="cxSummary"></p>
+          <div class="dk-row">
+            <button type="button" id="cxYes" class="dk-btn danger">Cancel the invoice</button>
+            <button type="button" id="cxKeep" class="dk-btn">Keep it</button>
+          </div>
+        </div>
+        <p id="cxMsg" class="dk-msg" role="alert"></p>
+      </div>
+      <button type="button" id="newBtn2" class="dk-btn ghost">New invoice</button>
+    </section>
+
+    <!-- Phase 2.2: the invoice's internal notes (staff only, never sent to
+         the customer), under the draft form or the invoice view -->
+    <section id="notesSec" class="dk-card" hidden>
+      <h2>Internal notes</h2>
+      <p class="dk-help">Staff only. Never on the invoice, a receipt or WhatsApp. Notes are never edited: a mistake is fixed with Correct this note.</p>
+      <div id="nEst" class="dk-note dk-note-est" hidden></div>
+      <div id="nList"></div>
+      <div id="nAdd">
+        <label for="nBody" id="nBodyLabel">Add a note</label>
+        <textarea id="nBody" rows="3" maxlength="1000"></textarea>
+        <fieldset id="nCats" class="dk-methods"><legend>Category</legend>
+          <label><input type="radio" name="ncat" value="general" checked> General</label>
+          <label><input type="radio" name="ncat" value="payment"> Payment</label>
+          <label><input type="radio" name="ncat" value="delivery"> Delivery</label>
+          <label><input type="radio" name="ncat" value="customer_request"> Customer request</label>
+          <label><input type="radio" name="ncat" value="complaint"> Complaint</label>
+          <label><input type="radio" name="ncat" value="stock"> Stock</label>
+          <label><input type="radio" name="ncat" value="follow_up"> Follow-up</label>
+        </fieldset>
+        <button type="button" id="nSave" class="dk-btn primary">Save note</button>
+      </div>
+      <p id="nNeedSave" class="dk-help" hidden>Save the draft first, then notes can be added.</p>
+      <p id="nMsg" class="dk-msg" role="alert"></p>
+    </section>
+    </div>
+
+    <!-- Tab bar (phone: along the bottom) -->
+    <nav id="tabs" class="dk-tabs" aria-label="Back Office">
+      <a href="#/" data-tab="home">Home</a>
+      <a href="#/invoices" data-tab="invoices">Invoices</a>
+      <a href="#/payments" data-tab="payments">Payments</a>
+      <a href="#/catalogue" data-tab="catalogue">Catalogue</a>
+      <a href="#/new" data-tab="new" id="tabNew">New invoice</a>
+    </nav>
+  </div>
+</main>
+
+<script type="application/json" id="desk-data">{"currency":"GH₵","business":{"name":"The Cement People","phone":"055 846 3468","website":"thecementpeople.com","email":"sales@thecementpeople.com","town":"Kasoa, Ghana","pickup":"Krispol City, Kasoa"},"supabaseUrl":"","supabaseKey":"","emailCode":false}</script>
+<script src="/scripts/vendor/supabase.js"></script>
+<script src="/scripts/back-office.js?v=f61b43f5cd"></script>
+</body>
+</html>

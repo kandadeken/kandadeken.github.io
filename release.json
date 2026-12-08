@@ -1,0 +1,8 @@
+{
+  "release_no": 1,
+  "fingerprint": "efcb695b90c575984db7a6828c250ac98fa031a99f8a82e0021023e300cab1e7",
+  "mode": "restore",
+  "request_ref": "tcp-test-publish-25-restore-1",
+  "site_commit": "a9d3f901b60271973c1555f632d638d783295599",
+  "built_at": "2026-12-08T13:43:27.451Z"
+}
