@@ -12,7 +12,10 @@ repository alone. For one catalogue release it:
 1. checks the release text against its sha256 fingerprint,
 2. turns it into the website's product data (`web/scripts/release-to-data.mjs`
    from the website repository's main branch),
-3. builds the site and runs every website test,
+3. builds the site and tests it: the price checks (every price in the price
+   list, estimate, WhatsApp message, PDF quotation and what search engines
+   read) when the website code it builds from already passed the whole suite
+   on GitHub, otherwise the whole website suite,
 4. adds `release.json` naming the release and fingerprint, and deploys the
    build with GitHub Pages' own deployment, which fails the run if Pages
    fails;
