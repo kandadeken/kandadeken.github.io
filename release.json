@@ -1,8 +1,8 @@
 {
-  "release_no": 3,
-  "fingerprint": "ec456116d77a1d3cba5f02315ab9469a164e308cc8aa3877077b048c60311a1d",
+  "release_no": 5,
+  "fingerprint": "61d8682e6eb52c13e652de172ffe0835dde2a85d6c629b50c251e2ffef6652b3",
   "mode": "publish",
-  "request_ref": "tcp-test-publish-26",
+  "request_ref": "tcp-test-publish-28",
   "site_commit": "a9d3f901b60271973c1555f632d638d783295599",
-  "built_at": "2026-12-08T14:01:30.402Z"
+  "built_at": "2026-12-08T14:47:31.073Z"
 }
