@@ -1,8 +1,8 @@
 {
-  "release_no": 1,
-  "fingerprint": "efcb695b90c575984db7a6828c250ac98fa031a99f8a82e0021023e300cab1e7",
-  "mode": "restore",
-  "request_ref": "tcp-test-publish-25-restore-1",
+  "release_no": 3,
+  "fingerprint": "ec456116d77a1d3cba5f02315ab9469a164e308cc8aa3877077b048c60311a1d",
+  "mode": "publish",
+  "request_ref": "tcp-test-publish-26",
   "site_commit": "a9d3f901b60271973c1555f632d638d783295599",
-  "built_at": "2026-12-08T13:43:27.451Z"
+  "built_at": "2026-12-08T14:01:30.402Z"
 }
