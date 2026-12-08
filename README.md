@@ -13,10 +13,17 @@ repository alone. For one catalogue release it:
 2. turns it into the website's product data (`web/scripts/release-to-data.mjs`
    from the website repository's main branch),
 3. builds the site and runs every website test,
-4. replaces this repository's site files with the build (this README and
-   `.github/` stay), adds `release.json` naming the release and fingerprint,
-   and pushes.
+4. adds `release.json` naming the release and fingerprint, and deploys the
+   build with GitHub Pages' own deployment, which fails the run if Pages
+   fails;
+5. after a successful deployment, commits the same files to main as the
+   record (this README and `.github/` stay).
 
 The database marks the release live only once
 `https://kandadeken.github.io/release.json` shows that fingerprint. A failed
-build changes nothing here, so the preview keeps the previous prices.
+build or deployment changes nothing on the site, so the preview keeps the
+previous prices.
+
+**Pages setting:** Settings → Pages → Source must be "GitHub Actions".
+`deploy-main.yml` deploys main when someone pushes to it by hand, so the
+older way of making a preview still works.

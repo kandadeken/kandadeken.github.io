@@ -1,0 +1,44 @@
+# =============================================================================
+# Deploy main to the preview site when someone pushes to it by hand.
+#
+# Since the price-publishing test (December 2026) this repository's GitHub
+# Pages source is "GitHub Actions": the site is whatever was last deployed,
+# not whatever is on main. publish-preview.yml deploys catalogue releases
+# itself. This workflow keeps the older way of making a preview working:
+# push the built files to main and they are deployed.
+#
+# Pushes made by publish-preview.yml (with its own token) do not start this
+# workflow, so a release is never deployed twice.
+# =============================================================================
+name: Deploy main to the preview
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Shares the publish workflow's queue: never two deployments at once.
+concurrency:
+  group: preview-publish
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Leave out the repository's own files
+        run: rm -rf .git .github
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deployment
+        uses: actions/deploy-pages@v4

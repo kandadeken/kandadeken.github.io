@@ -30,7 +30,14 @@
 #      release's own, so they check the release's prices on the page and in
 #      the estimator);
 #   4. only if all of that passed: make the noindex preview copy, add
-#      release.json (release number and fingerprint), and publish it here.
+#      release.json (release number and fingerprint), and DEPLOY it with
+#      GitHub Pages' own deployment (actions/deploy-pages). That step waits
+#      for Pages to finish and fails the run if the deployment fails, so a
+#      green run means the site was deployed and a red one means it was not.
+#      (The repository's Pages source must be "GitHub Actions"; pushes made
+#      with this workflow's token would not start a branch-based Pages build.)
+#   5. after a successful deployment, commit the same files to main as the
+#      record of what is on the site.
 #   Supabase then reads https://kandadeken.github.io/release.json and only
 #   when it shows this fingerprint confirms the release (step 6).
 #
@@ -72,8 +79,9 @@ on:
         default: none
 
 permissions:
-  contents: write   # commit the built preview to this repository
-  pages: write      # ask GitHub Pages to rebuild
+  contents: write   # commit the deployed files to main as the record
+  pages: write      # deploy to GitHub Pages
+  id-token: write   # required by GitHub's Pages deployment
 
 # One publish at a time; a newer one waits for the older to finish.
 concurrency:
@@ -84,6 +92,9 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Check out this preview repository
         uses: actions/checkout@v4
@@ -108,7 +119,7 @@ jobs:
         run: |
           [[ "$RELEASE_NO" =~ ^[0-9]{1,6}$ ]] || { echo "::error::Bad release number"; exit 1; }
           [[ "$FINGERPRINT" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Bad fingerprint"; exit 1; }
-          [[ "$REQUEST_REF" =~ ^tcp-test-publish-[0-9]+(-restore)?$ ]] || { echo "::error::Bad request reference"; exit 1; }
+          [[ "$REQUEST_REF" =~ ^tcp-test-publish-[0-9]+(-restore-[0-9]+)?$ ]] || { echo "::error::Bad request reference"; exit 1; }
           node -e '
             const { createHash } = require("node:crypto");
             const text = process.env.RELEASE_TEXT;
@@ -188,15 +199,29 @@ jobs:
           '
           cat out/release.json
 
-      - name: Publish here
+      # GitHub Pages' own deployment: uploads exactly these files, then waits
+      # until Pages reports the deployment done. If Pages fails, this step
+      # fails the run and the site keeps what it had.
+      - name: Package the site for GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: out
+
+      - name: Deploy to GitHub Pages (fails the run if Pages fails)
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      # Only after the deployment succeeded: keep the same files on main as
+      # the record (this push does not start any build: the site is served
+      # from the deployment above).
+      - name: Record the deployed files on main
         env:
           RELEASE_NO: ${{ inputs.release_no }}
           MODE: ${{ inputs.mode }}
           REQUEST_REF: ${{ inputs.request_ref }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           site_commit=$(git -C site rev-parse --short HEAD)
-          # Replace everything except git's folder, this workflow and the README.
+          # Replace everything except git's folder, the workflows and the README.
           find preview -mindepth 1 -maxdepth 1 ! -name .git ! -name .github ! -name README.md -exec rm -rf {} +
           cp -a out/. preview/
           cd preview
@@ -205,6 +230,4 @@ jobs:
           git add -A
           git commit -q -m "Preview: release $RELEASE_NO ($MODE) [$REQUEST_REF], website $site_commit"
           git push -q origin HEAD:main
-          # Ask GitHub Pages to rebuild now (harmless if it already started).
-          gh api -X POST "repos/${{ github.repository }}/pages/builds" >/dev/null || echo "::warning::Could not ask Pages to rebuild; it rebuilds on the push anyway."
-          echo "Published release $RELEASE_NO to https://kandadeken.github.io/ - Supabase confirms it from release.json."
+          echo "Deployed release $RELEASE_NO to ${{ steps.deployment.outputs.page_url }} - Supabase confirms it from release.json."
